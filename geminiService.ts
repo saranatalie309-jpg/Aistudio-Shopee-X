@@ -2,8 +2,16 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { ImageCategory, ProductData } from "./types";
 
-export const analyzeProduct = async (productInfo: string) => {
-  // Always use new GoogleGenAI({ apiKey: process.env.API_KEY })
+// Interface for the product analysis result from Gemini
+export interface ProductAnalysis {
+  name: string;
+  summary: string;
+  features: string[];
+  visualDescription: string;
+}
+
+// Analyze product info and extract key features using Gemini 3 Flash
+export const analyzeProduct = async (productInfo: string): Promise<ProductAnalysis> => {
   const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
   const response = await ai.models.generateContent({
     model: "gemini-3-flash-preview",
@@ -25,17 +33,17 @@ export const analyzeProduct = async (productInfo: string) => {
     }
   });
 
-  // Accessing response.text directly as a property (not a method) and handling potential undefined.
+  // Ensure we return a typed object from JSON response
   const text = response.text || "{}";
-  return JSON.parse(text);
+  return JSON.parse(text) as ProductAnalysis;
 };
 
+// Generate product images using Gemini 2.5 Flash Image model
 export const generateProductImage = async (
   category: ImageCategory,
   productData: ProductData,
   style: string
 ): Promise<string> => {
-  // Always use new GoogleGenAI({ apiKey: process.env.API_KEY })
   const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
   
   let promptSuffix = "";
@@ -69,12 +77,30 @@ export const generateProductImage = async (
       break;
   }
 
-  const prompt = `Realistic product image of: ${productData.name}. Visual description: ${productData.description}. ${promptSuffix}`;
+  const prompt = `Based on the provided product images, generate a new ${category} image. Product: ${productData.name}. Description: ${productData.description}. Style requirements: ${promptSuffix}. Ensure the product in the generated image looks identical to the one in the source images.`;
+
+  // Filter and format images for multimodal input
+  const imageParts = productData.images
+    .filter(img => img.startsWith('data:image'))
+    .slice(0, 3) // Limit to 3 images to manage payload size
+    .map(img => {
+      const [mimePart, dataPart] = img.split(',');
+      const mimeType = mimePart.match(/:(.*?);/)?.[1] || 'image/png';
+      return {
+        inlineData: {
+          data: dataPart,
+          mimeType: mimeType
+        }
+      };
+    });
 
   const response = await ai.models.generateContent({
     model: 'gemini-2.5-flash-image',
     contents: {
-      parts: [{ text: prompt }],
+      parts: [
+        ...imageParts,
+        { text: prompt }
+      ],
     },
     config: {
       imageConfig: {
@@ -83,7 +109,7 @@ export const generateProductImage = async (
     }
   });
 
-  // Iterate through parts to find the image part correctly.
+  // Extract the generated image from parts
   if (response.candidates && response.candidates[0]?.content?.parts) {
     for (const part of response.candidates[0].content.parts) {
       if (part.inlineData) {
