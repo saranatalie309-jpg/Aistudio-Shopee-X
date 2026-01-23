@@ -77,14 +77,16 @@ export const generateProductImage = async (
       break;
   }
 
-  const prompt = `Based on the provided product images, generate a new ${category} image. Product: ${productData.name}. Description: ${productData.description}. Style requirements: ${promptSuffix}. Ensure the product in the generated image looks identical to the one in the source images.`;
+  const prompt = `Generate a new ${category} image. Product: ${productData.name}. Description: ${productData.description}. Style requirements: ${promptSuffix}. Use the provided source images to ensure the product looks accurate and consistent.`;
 
-  // Filter and format images for multimodal input
+  // Filter and format images for multimodal input (Ensuring we only send base64 data)
   const imageParts = productData.images
-    .filter(img => img.startsWith('data:image'))
+    .filter(img => img && img.includes('base64'))
     .slice(0, 3) // Limit to 3 images to manage payload size
     .map(img => {
-      const [mimePart, dataPart] = img.split(',');
+      const parts = img.split(',');
+      const mimePart = parts[0];
+      const dataPart = parts[1];
       const mimeType = mimePart.match(/:(.*?);/)?.[1] || 'image/png';
       return {
         inlineData: {

@@ -52,6 +52,31 @@ const App: React.FC = () => {
   
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Helper to convert URL to Base64 (using proxy to avoid CORS)
+  const imageUrlToBase64 = async (url: string): Promise<string> => {
+    try {
+      // Cast url to string to ensure compatibility with encodeURIComponent
+      const proxyUrl = `https://api.allorigins.win/get?url=${encodeURIComponent(url as string)}`;
+      const response = await fetch(proxyUrl);
+      // Cast response.json() to any to allow accessing .contents property safely
+      const data = await response.json() as any;
+      const content = data.contents; // This might be HTML if it's a direct link to img, but let's try a better approach
+      
+      // Secondary attempt: Direct fetch with blob if proxy returns valid data or use another proxy
+      const imgRes = await fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent(url as string)}`);
+      const blob = await imgRes.blob();
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(reader.result as string);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+    } catch (e) {
+      console.error("Failed to convert image:", url, e);
+      return "";
+    }
+  };
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files) return;
@@ -81,7 +106,8 @@ const App: React.FC = () => {
     setIsScrapingOnly(true);
     setScrapeError(null);
     try {
-      const proxyUrl = `https://api.allorigins.win/get?url=${encodeURIComponent(productUrl)}`;
+      // Cast productUrl to string explicitly to resolve 'unknown' type errors
+      const proxyUrl = `https://api.allorigins.win/get?url=${encodeURIComponent(productUrl as string)}`;
       const response = await fetch(proxyUrl);
       const data = await response.json() as any;
       const html = data.contents;
@@ -143,10 +169,17 @@ const App: React.FC = () => {
     setGeneratedImages(initialGenerated);
     setStep(3);
 
+    // CRITICAL FIX: Convert scraped URLs to Base64 so Gemini can read them
+    console.log("Processing images for AI...");
+    const processedScrapedImages = await Promise.all(
+      scrapedImages.map(url => url.startsWith('http') ? imageUrlToBase64(url) : Promise.resolve(url))
+    );
+    const validScrapedImages = processedScrapedImages.filter(img => img !== "");
+
     const productData: ProductData = {
       name: productName || "สินค้าใหม่",
       description: productDesc || "ไม่มีรายละเอียด",
-      images: [...localImages, ...scrapedImages],
+      images: [...localImages, ...validScrapedImages],
       features: ["คุณภาพพรีเมียม", "ทนทาน", "ดีไซน์ทันสมัย"]
     };
 
@@ -196,7 +229,6 @@ const App: React.FC = () => {
   const progressPercent = (completedCount / 9) * 100;
   const totalImages = localImages.length + scrapedImages.length;
 
-  // Strategy segments for labels
   const getStrategyLabel = (order: number) => {
     if (order === 1) return { text: 'Hook', color: 'bg-red-500', icon: <Target className="w-3 h-3" /> };
     if (order >= 2 && order <= 3) return { text: 'Logic', color: 'bg-blue-500', icon: <Zap className="w-3 h-3" /> };
